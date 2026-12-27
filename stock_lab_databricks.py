@@ -1,12 +1,11 @@
 # Databricks notebook source
 # MAGIC %md
 # MAGIC # Yahoo Finance stock bars with Spark and Delta Lake
-# MAGIC On Databricks Free Edition, select serverless compute and run these notebooks in order:
+# MAGIC On Databricks Free Edition, open `00_run_pipeline`, select serverless compute, and choose
+# MAGIC **Run all**. It runs these notebooks in order and passes Bronze's batch ID to Silver:
 # MAGIC
-# MAGIC 1. `01_bronze.py`: Add `yfinance==1.9.0` to the notebook environment and keep `fetch_yahoo.py`
-# MAGIC    alongside Bronze as a Python workspace file. Run Bronze to fetch daily bars from Yahoo Finance.
-# MAGIC 2. `02_silver.py`: Paste Bronze's printed batch ID into `batch_id` and run Silver.
-# MAGIC 3. `03_gold.py`: Build the monthly summary from Silver.
+# MAGIC 1. `01_bronze`: fetch daily bars from Yahoo Finance and save the raw snapshots.
+# MAGIC 2. `02_silver`: validate the bars, quarantine rejects, and merge accepted bars.
+# MAGIC 3. `03_gold`: build the monthly summary and the daily crossover signals from Silver.
 # MAGIC
-# MAGIC Use the same catalog, schema, and prefix throughout. See `README.md` for setup
-# MAGIC and the optional storage exercise.
+# MAGIC See `README.md` for setup and the optional storage exercise.

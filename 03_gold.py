@@ -1,8 +1,10 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC # Gold: build a monthly stock summary
-# MAGIC Use the same catalog, schema, and prefix as Silver. This notebook rebuilds a managed
-# MAGIC Delta table from all current Silver rows, with one row per source, ticker, interval, and month.
+# MAGIC # Gold: monthly summary and daily crossover signals
+# MAGIC Use the same catalog, schema, and prefix as Silver. This notebook rebuilds two managed Delta
+# MAGIC tables from all current Silver rows: `<prefix>_gold_monthly`, with one row per source, ticker,
+# MAGIC interval, and month, and `<prefix>_gold_crossovers`, with one row per crossover event.
+# MAGIC It never reads quarantine. Both calculations are in `stock_rules.py`.
 
 # COMMAND ----------
 active_catalog, active_schema = spark.sql("SELECT current_catalog(), current_schema()").first()
@@ -14,7 +16,13 @@ for name, default in {
     dbutils.widgets.text(name, default)
 
 # COMMAND ----------
+import json
 import re
+
+try:
+    from stock_rules import daily_smas, find_crossovers, monthly_sql
+except ModuleNotFoundError as exc:
+    raise RuntimeError("Keep stock_rules.py next to Gold as a Python workspace file.") from exc
 
 catalog, schema, prefix = (dbutils.widgets.get(k).strip() for k in ("catalog", "schema", "prefix"))
 if not all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", x) for x in (catalog, schema, prefix)):
@@ -25,7 +33,7 @@ if catalog.lower() in {"hive_metastore", "spark_catalog"}:
 def table(suffix):
     return f"`{catalog}`.`{schema}`.`{prefix}_{suffix}`"
 
-silver, gold = table("silver"), table("gold_monthly")
+silver, gold, crossovers = (table(s) for s in ("silver", "gold_monthly", "gold_crossovers"))
 if not spark.catalog.tableExists(silver):
     raise ValueError(f"Run Silver first with these settings: {silver}")
 
@@ -37,31 +45,31 @@ if not spark.catalog.tableExists(silver):
 # MAGIC does not include dividends.
 
 # COMMAND ----------
-spark.sql(f"""
-CREATE OR REPLACE TABLE {gold} USING DELTA AS
-WITH monthly AS (
-  SELECT
-    source, symbol, bar_interval, trunc(bar_date, 'MONTH') AS bar_month,
-    min(bar_date) AS first_session, max(bar_date) AS last_session,
-    count(*) AS observed_sessions,
-    min_by(open, bar_date) AS first_open,
-    max(high) AS period_high,
-    min(low) AS period_low,
-    min_by(close, bar_date) AS first_close,
-    max_by(close, bar_date) AS last_close,
-    sum(volume) AS total_volume
-  FROM {silver}
-  GROUP BY source, symbol, bar_interval, trunc(bar_date, 'MONTH')
-)
-SELECT *,
-  CASE WHEN observed_sessions > 1
-    THEN 100.0 * (last_close / first_close - 1.0)
-  END AS close_change_pct
-FROM monthly
-""")
+spark.sql(f"CREATE OR REPLACE TABLE {gold} USING DELTA AS {monthly_sql(silver)}")
 
 summary = spark.table(gold)
 covered = summary.agg({"observed_sessions": "sum"}).first()[0] or 0
 assert covered == spark.table(silver).count(), "Gold session counts do not reconcile to Silver."
 print(f"Gold contains {summary.count()} monthly rows covering {covered} Silver bars.")
 display(summary.orderBy("source", "symbol", "bar_month"))
+
+# COMMAND ----------
+# MAGIC %md
+# MAGIC ## Find SMA crossovers
+# MAGIC `sma_50` and `sma_200` average the closes of the last 50 and 200 accepted sessions, including
+# MAGIC the current one. Missing dates are not filled, and a partial window has no average. A signal
+# MAGIC compares each session with the previous one, so the 201st session is the first that can signal.
+# MAGIC The table is replaced on each run, even when there are no events.
+
+# COMMAND ----------
+find_crossovers(daily_smas(spark.table(silver))).createOrReplaceTempView("lab_crossovers")
+spark.sql(f"CREATE OR REPLACE TABLE {crossovers} USING DELTA AS SELECT * FROM lab_crossovers")
+
+events = spark.table(crossovers)
+print(f"Gold contains {events.count()} crossover events.")
+display(events.orderBy("source", "symbol", "bar_interval", "bar_date"))
+
+# COMMAND ----------
+dbutils.notebook.exit(json.dumps({
+    "monthly_rows": summary.count(), "sessions_covered": covered, "crossover_events": events.count(),
+}))

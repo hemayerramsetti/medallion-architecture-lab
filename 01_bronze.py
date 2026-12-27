@@ -2,8 +2,11 @@
 # MAGIC %md
 # MAGIC # Bronze: ingest stock snapshots
 # MAGIC Run on Databricks serverless compute to fetch daily bars from Yahoo Finance.
-# MAGIC Add `yfinance==1.9.0` to the notebook environment and keep `fetch_yahoo.py` alongside
-# MAGIC this notebook as a Python file. Copy the printed batch ID into Silver.
+# MAGIC Keep `fetch_yahoo.py` alongside this notebook as a Python file. `00_run_pipeline` runs this
+# MAGIC notebook and passes the batch ID it returns to Silver.
+
+# COMMAND ----------
+# MAGIC %pip install --quiet yfinance==1.9.0
 
 # COMMAND ----------
 active_catalog, active_schema = spark.sql("SELECT current_catalog(), current_schema()").first()
@@ -55,7 +58,7 @@ if not start < end <= today:
 try:
     import yfinance as yf
 except ModuleNotFoundError as exc:
-    raise RuntimeError("Add yfinance==1.9.0 in Bronze's Environment pane and click Apply.") from exc
+    raise RuntimeError("Run the %pip cell at the top of Bronze first.") from exc
 try:
     from fetch_yahoo import fetch_pages
 except ModuleNotFoundError as exc:
@@ -111,3 +114,13 @@ spark.sql(f"""
 print(f"Bronze batch ID for Silver: {batch_id}")
 display(spark.table(bronze).where(F.col("batch_id") == batch_id)
         .select("source", "symbol", "requested_from", "requested_to_exclusive").orderBy("symbol"))
+
+# COMMAND ----------
+# MAGIC %md
+# MAGIC ## Hand the batch to the pipeline
+# MAGIC The driver reads this value and sets Silver's `batch_id` from it.
+
+# COMMAND ----------
+import json
+
+dbutils.notebook.exit(json.dumps({"batch_id": batch_id, "snapshots": len(snapshots)}))
