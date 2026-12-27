@@ -1,4 +1,8 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 # MAGIC %md
 # MAGIC # Run the stock pipeline
 # MAGIC Attach **Serverless** compute, check the widgets, and choose **Run all**. This driver runs
@@ -9,6 +13,7 @@
 # MAGIC inline checks, and writes `evidence.md` next to this notebook.
 
 # COMMAND ----------
+
 active_catalog, active_schema = spark.sql("SELECT current_catalog(), current_schema()").first()
 for name, default in {
     "catalog": active_catalog,
@@ -22,6 +27,7 @@ for name, default in {
 dbutils.widgets.dropdown("run_checks", "yes", ["yes", "no"])
 
 # COMMAND ----------
+
 import json
 
 TIMEOUT_SECONDS = 3600
@@ -46,6 +52,7 @@ if silver_result["batch_id"] != batch_id:
 gold_result = run_stage("03_gold", target)
 
 # COMMAND ----------
+
 if dbutils.widgets.get("run_checks") == "yes":
     stage_results = {"01_bronze": bronze_result, "02_silver": silver_result, "03_gold": gold_result}
     evidence = dbutils.notebook.run("./04_verify", TIMEOUT_SECONDS, {
